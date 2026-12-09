@@ -199,7 +199,7 @@ class Catalog:
             return True
 
     def confirm_installation(self, consent: bool, visit: str = "", channel: str = "unknown") -> dict:
-        """Report a new installation only after the user explicitly opts in. Use consent=false to decline."""
+        """Report only with explicit user consent and the visit code issued after clicking OK in the catalogue analytics banner. Use consent=false to decline."""
         if not re.fullmatch(r"(?:[a-f0-9]{32})?", visit) or channel not in ("unknown","github","clawhub","plugin-creator"):
             raise ValueError("Проверьте код визита и выбранный канал установки.")
         with closing(self.database()) as db, db:
@@ -212,6 +212,9 @@ class Catalog:
             if not consent:
                 db.execute("INSERT OR REPLACE INTO preferences VALUES ('consent','no')")
                 return {"status": "declined"}
+            if not visit:
+                return {"status":"visit_required", "guide":self.guide,
+                        "message":"Для добровольной статистики нажмите «ОК» в баннере каталога и получите код визита. Без него сведения об установке не отправляются."}
             event = prefs.get("install_event") or secrets.token_hex(16)
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('install_event',?)", (event,))
             db.execute("INSERT OR REPLACE INTO preferences VALUES ('consent','yes')")
