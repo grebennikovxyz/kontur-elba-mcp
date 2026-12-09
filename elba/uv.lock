@@ -173,22 +173,26 @@ sdist = { url = "https://files.pythonhosted.org/packages/a2/55/8f8cab2afd404cf57
 
 [[package]]
 name = "elba-documents"
-version = "0.5.0"
+version = "0.6.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "jsonschema" },
     { name = "mcp" },
     { name = "num2words" },
     { name = "pypdf" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "reportlab" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = "==51.0.0" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "num2words", specifier = "==0.5.14" },
     { name = "pypdf", specifier = "==7.2.0" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
     { name = "reportlab", specifier = "==5.1.3" },
 ]
 

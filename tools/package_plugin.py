@@ -9,7 +9,7 @@ PROJECT = Path(__file__).resolve().parents[1]
 FILES = (
     ".codex-plugin/plugin.json", "api.py", "bank_accounts.py", "card_file.py", "choices.py", "data/requests.json",
     "invoice.py", "ledger.py", "mcp.json", "mcp_skills.py", "mcp_tasks.py", "onboarding.py",
-    "payment.py", "plugin.json", "pyproject.toml", "registry.py", "server.py",
+    "payment.py", "plugin.json", "pyproject.toml", "registry.py", "browser_pairing.py", "connect_browser.py", "plugin_catalog.py", "server.py",
     "skills/elba-documents/SKILL.md", "uv.lock", "workflow.py",
 )
 

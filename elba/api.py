@@ -100,8 +100,11 @@ OPS = operations()
 
 
 class Client:
-    def __init__(self):
-        self.key = os.environ.get("ELBA_API_TOKEN")
+    def __init__(self, token=None):
+        self.key = token or os.environ.get("ELBA_API_TOKEN")
+        if not self.key:
+            from connect_browser import session
+            self.key = (session.stored() or {}).get("token")
         if not self.key:
             raise MissingToken("Для подключения откройте мастер setup_elba.")
 

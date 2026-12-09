@@ -10,7 +10,7 @@
   },
   "requires_local_executor": true,
   "name": "elba-documents",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Неофициальный локальный плагин для счетов, контрагентов и документов Контур.Эльбы.",
   "author": {
     "name": "Anton Grebennikov",
