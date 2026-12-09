@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
@@ -68,7 +69,9 @@ class Catalog:
         for kind, slug in (("packages", self.package), ("skills", self.skill)):
             if slug:
                 page = "plugins" if kind == "packages" else "skills"
-                yield "clawhub-" + page, f"https://clawhub.ai/api/v1/{kind}/{slug}", f"https://clawhub.ai/grebennikovxyz/{page}/{slug}"
+                name = quote(slug, safe="")
+                page_slug = slug.rsplit("/", 1)[-1]
+                yield "clawhub-" + page, f"https://clawhub.ai/api/v1/{kind}/{name}", f"https://clawhub.ai/grebennikovxyz/{page}/{page_slug}"
 
     def latest(self, channel, data):
         if channel == "github":
@@ -83,6 +86,8 @@ class Catalog:
             if data["owner"]["handle"].lower() != "grebennikovxyz":
                 raise ValueError()
             if channel == "clawhub-plugins":
+                if data["package"]["family"] != "bundle-plugin":
+                    raise ValueError()
                 result = data["package"]["latestVersion"]
             else:
                 result = data["latestVersion"]["version"]
