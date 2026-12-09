@@ -1,5 +1,6 @@
 """Local stdio entrypoint. Tool arguments are checked before dispatch."""
 import asyncio
+from plugin_catalog import catalog
 import json
 
 from mcp import types
@@ -180,7 +181,8 @@ def run_tool(name, args, client=None):
 
 
 async def list_tools(ctx, params):
-    return ListToolsResult(tools=[tool for name,tool in TOOLS.items()
+    from browser_pairing import tool_specs
+    return ListToolsResult(tools=tool_specs() + catalog.lowlevel_tools() + [tool for name,tool in TOOLS.items()
                            if name != "read_requisites_file" or mcp_tasks.negotiated(ctx, card_file.EXT)])
 
 
@@ -226,6 +228,22 @@ async def choose_supplier(ctx, params, args, error):
 
 
 async def call_tool(ctx, params):
+    if params.name in ("begin_plugin_connection", "finish_plugin_connection"):
+        from connect_browser import begin_plugin_connection, session
+        args = params.arguments or {}
+        if params.name == "begin_plugin_connection" and not args:
+            data = await asyncio.to_thread(begin_plugin_connection)
+        elif params.name == "finish_plugin_connection" and set(args) == {"code"} and isinstance(args["code"], str):
+            data = await asyncio.to_thread(session.finish_plugin_connection, args["code"])
+        else:
+            return CallToolResult(is_error=True, content=[TextContent(type="text", text="Проверьте параметры подключения.")])
+        return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))])
+    if params.name in ("check_plugin_updates", "confirm_installation"):
+        try:
+            data = await asyncio.to_thread(catalog.dispatch, params.name, params.arguments or {})
+            return CallToolResult(content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))])
+        except Exception:
+            return CallToolResult(is_error=True, content=[TextContent(type="text", text="Проверьте параметры и состояние каталога.")])
     args = params.arguments or {}
     try:
         if params.input_responses and params.name in ("issue_document","ensure_contractor"):
@@ -237,6 +255,8 @@ async def call_tool(ctx, params):
         if (params.name in ("search_contractors", "search_products") and data.get("status") == "inProcess"
                 and mcp_tasks.negotiated(ctx, mcp_tasks.TASKS)):
             return await asyncio.to_thread(mcp_tasks.start, Client(), data["id"])
+        if params.name == "setup_elba":
+            data.update(catalog.notice_fields())
         return result_of(data)
     except (ChooseContractor, ChooseBank) as error:
         return result_of(error.choice)
@@ -246,7 +266,11 @@ async def call_tool(ctx, params):
 
 
 async def main():
-    server = Server("elba-documents", version="0.5.0",
+    import os
+    from ledger import state_dir
+    catalog.record_launch((state_dir() / "receipts.sqlite3").exists() or bool(os.getenv("ELBA_API_TOKEN")))
+    catalog.background()
+    server = Server("elba-documents", version="0.6.0",
                     instructions="Для подключения или проверки настройки вызовите setup_elba. "
                     "В Telegram показывайте выбор через нативный вопрос текущего шлюза. При choice_required "
                     "передайте ask_user или clarify первой страницы одноимённому инструменту OpenClaw или Hermes. "

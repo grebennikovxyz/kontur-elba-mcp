@@ -48,10 +48,13 @@ def setup(client=None, organizationId=None, bankAccountId=None, bank_ref=None):
             raise
         instruction = ("Сохраните действующий ключ" if isinstance(error, MissingToken)
                        else "Эльба отклонила доступ. Проверьте действующий ключ и права")
-        return action("connect", instruction + " в локальном хранилище секретов клиента или в окружении "
+        response = action("connect", instruction + " в локальном хранилище секретов клиента или в окружении "
                       "процесса MCP под именем ELBA_API_TOKEN. Для выпуска ключа откройте Эльбу → "
                       "«Настройки и оплата» → «Настройки сервиса» → «API» → «Выпустить ключ». "
                       "Эльба покажет ключ один раз. Перезапустите подключение MCP и нажмите «Проверить подключение».")
+        response["guide"] = "https://plugins.grebennikov.xyz/kontur-elba-api/"
+        response["next_tool"] = "begin_plugin_connection"
+        return response
     if not accounts:
         return bank_action("У выбранной организации нет действующего расчётного счёта.")
     name, saved_bank, _ = profile(org["id"])
