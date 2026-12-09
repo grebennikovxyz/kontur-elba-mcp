@@ -52,7 +52,7 @@ def setup(client=None, organizationId=None, bankAccountId=None, bank_ref=None):
                       "процесса MCP под именем ELBA_API_TOKEN. Для выпуска ключа откройте Эльбу → "
                       "«Настройки и оплата» → «Настройки сервиса» → «API» → «Выпустить ключ». "
                       "Эльба покажет ключ один раз. Перезапустите подключение MCP и нажмите «Проверить подключение».")
-        response["guide"] = "https://plugins.grebennikov.xyz/kontur-elba-api/"
+        response["guide"] = "https://plugins.grebennikov.xyz/kontur-elba-mcp/"
         response["next_tool"] = "begin_plugin_connection"
         return response
     if not accounts:

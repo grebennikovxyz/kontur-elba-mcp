@@ -63,7 +63,7 @@ class Catalog:
         repo = "grebennikovxyz/" + self.repo
         yield "github", f"https://api.github.com/repos/{repo}/releases/latest", f"https://github.com/{repo}/releases"
         yield "github-marketplace", f"https://raw.githubusercontent.com/{repo}/main/{self.manifest}", f"https://github.com/{repo}"
-        if self.repo in ("kontur-extern-uchet-mcp", "kontur-elba-api", "ya-webmaster-metrica-plugin", "ma-ru-plugin"):
+        if self.repo in ("kontur-extern-uchet-mcp", "kontur-elba-mcp", "ya-webmaster-metrica-plugin", "ma-ru-plugin"):
             yield "plugin-creator", "https://plugins.grebennikov.xyz/creator-releases.json", self.guide
         for kind, slug in (("packages", self.package), ("skills", self.skill)):
             if slug:
@@ -246,4 +246,4 @@ class Catalog:
         return getattr(self, name)(**args)
 
 
-catalog = Catalog('kontur-elba-api', 'elba-documents', 'elba/plugin.json', '', '')
+catalog = Catalog('kontur-elba-mcp', 'elba-documents', 'elba/plugin.json', '', '')
