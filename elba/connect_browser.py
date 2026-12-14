@@ -10,7 +10,7 @@ def apply(db, context, fields):
         raise ElbaError("Подключение задано через ELBA_API_TOKEN. Измените его в настройках процесса.")
     token = fields["token"]
     if not token.isascii() or not token.isprintable() or not token.strip():
-        raise ElbaError("Проверьте API-ключ Эльбы.")
+        raise ElbaError("Проверьте ключ API Эльбы.")
     Client(token).call("list_organizations")
     session.save(db, {"token":token})
 

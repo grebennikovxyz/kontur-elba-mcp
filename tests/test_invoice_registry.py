@@ -33,7 +33,7 @@ class InvoiceRegistry(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA":tmp.name}))
+        self.enterContext(patch.dict(os.environ, {"DADATA_API_KEY":"", "LOCALAPPDATA":tmp.name}))
         self.api = Companies()
         customer = {"name":"ООО «Заказчик»","inn":"7700000001","kpp":"770001001"}
         self.args = {"kind":"bill","request_id":str(uuid4()),"contractor_card":customer,"document":dict(deepcopy(BODY),number="А/007"),

@@ -154,7 +154,9 @@ class Client:
                     time.sleep(min(0.25 * (attempt + 1), 1.5))
                 else:
                     raise ElbaError("Эльба ещё выполняет поиск. Повторите поиск позже.")
-            rows = page["contractors"]
+            rows = page.get("contractors")
+            if not isinstance(rows, list):
+                raise ElbaError("Эльба вернула некорректный список контрагентов. Повторите поиск.")
             yield from rows
             if len(rows) < 100:
                 return

@@ -71,7 +71,7 @@ class WorkflowTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        env = patch.dict(os.environ, {"LOCALAPPDATA": temp.name})
+        env = patch.dict(os.environ, {"DADATA_API_KEY":"", "LOCALAPPDATA": temp.name})
         env.start()
         self.addCleanup(env.stop)
         self.api = ExampleElba()

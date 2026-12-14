@@ -10,7 +10,7 @@ from ledger import connect, local_owner
 
 class ChooseBank(ElbaError):
     def __init__(self, org, rows):
-        super().__init__("Уточните расчётный счёт поставщика.")
+        super().__init__("Уточните расчётный счёт.")
         options = []
         for row in rows:
             bank_name = (row.get("bank") or {}).get("name") or "Банк"
@@ -58,7 +58,7 @@ def select_account(org, rows, bank_id=None, reference=None):
     if bank_id is not None:
         rows = [row for row in rows if row["id"] == bank_id]
     if not rows:
-        raise ElbaError("Подходящий действующий счёт не найден у выбранного поставщика. Проверьте название, тег или окончание.")
+        raise ElbaError("У выбранной организации нет подходящего действующего счёта. Проверьте название, тег или окончание.")
     if len(rows) > 1:
         raise ChooseBank(org, rows)
     return rows[0]

@@ -10,8 +10,11 @@ from mcp.server.stdio import stdio_server
 from mcp.types import (BlobResourceContents, CallToolResult, EmbeddedResource, ListToolsResult,
                        TextContent, Tool, ToolAnnotations)
 
-from api import Client, ElbaError, ID, MODELS, OPS, STRING, expand, obj, validate
-from ledger import digest, find_invoices, local_owner, once, request_seller, save_policy, track
+from api import Client, ElbaError, MissingToken, ID, MODELS, OPS, STRING, expand, obj, validate
+from ledger import digest, find_documents, find_invoices, import_cabinet, once, request_seller, save_policy
+from cabinet import CABINET, read_cabinet
+from m2 import M2, create_m2
+from parties import RESOLVE_PARTY, resolve_party, setup_dadata
 import card_file
 import mcp_tasks
 import mcp_skills
@@ -19,7 +22,7 @@ from bank_accounts import ChooseBank, change_labels, decorated
 from onboarding import seller_menu, setup
 from registry import lookup
 from workflow import (ChooseContractor, ChooseSeller, KINDS, bank_info, bill_pdf, contractor, from_bill, issue, org_info, portfolio,
-                      profile, sellers)
+                      profile, remember_document, sellers)
 
 CARD = expand(MODELS["CreateContractorRequest"])
 KIND = {"type": "string", "enum": list(KINDS)}
@@ -31,7 +34,25 @@ TAGS = {"type":"array", "maxItems":32, "items":TAG}
 CONTEXT = {"type":"string", "minLength":1, "maxLength":2000,
            "description":"Краткая рабочая заметка для локального реестра, например заказ и согласованный этап."}
 SELLER = {"type": "string", "minLength": 1, "maxLength": 400}
+ALLOW_DADATA = {"allow_dadata": {"type":"boolean", "description":"При пустом поиске в Эльбе запросить DaData, если есть ключ."}}
+OFFLINE = {"offline": {"type":"boolean", "description":"Только ручные данные и отдельный локальный журнал без подключения к Эльбе."}}
 CUSTOM = {
+    "setup_dadata": ("Отдельная регистрация в DaData, получение своего ключа и проверка его наличия.", obj({}), False),
+    "resolve_party": ("Найти контрагента в Эльбе по ИНН или названию. Только при отсутствии совпадений "
+                      "обратиться в DaData за реквизитами. Карточку не создаёт.", RESOLVE_PARTY, False),
+    "create_m2": ("Сформировать локальную доверенность М-2 с корешком и перечнем ТМЦ по одному основанию. "
+                  "Получатель выдаёт доверенность представителю для получения товаров у поставщика. "
+                  "Возвращает PDF для подписания. Повторите тот же request_id при повторной выдаче.",
+                  obj({**M2["properties"], **OFFLINE}, M2["required"]), True),
+    "find_documents": ("Локальный журнал счетов, актов, накладных, УПД и М-2. Фильтры объединяются. "
+                       "Номер точный, имя ищется по фрагменту без учёта регистра.",
+                       obj({**ORG, **OFFLINE, "kind":{"enum":[*KINDS,"m2"]}, "document_id":ID,
+                            "contractor_id":ID, "inn":{"type":"string","pattern":"^(?:[0-9]{10}|[0-9]{12})$"},
+                            "name":SELLER, "number":STRING,"limit":{"type":"integer","minimum":1,"maximum":100},
+                            "offset":{"type":"integer","minimum":0}}), False),
+    "read_cabinet": ("Открыть отдельный локальный браузер для входа пользователя в Эльбу и импорта видимого "
+                     "списка документов в журнал. Просит подтверждение организации. Запускайте по явному поручению.",
+                     CABINET, True),
     "label_bank_account": ("Сохранить локальное название и добавить или снять теги расчётного счёта поставщика. "
                            "Пустая строка в label снимает название.",
                            obj({**ORG, **BANK_SELECTOR, "label":{"type":"string","maxLength":120},
@@ -47,18 +68,19 @@ CUSTOM = {
                    "организации и банка по названию, тегу или окончанию, готовность к печати. Если вернулись "
                    "pages, в Telegram вызовите ask_user (OpenClaw) или clarify (Hermes) с параметрами страницы.",
                    obj({**ORG, **BANK_SELECTOR}), False),
-    "read_requisites_file": ("Прочитать текст карточки контрагента из выбранного PDF или TXT до 1 МиБ.",
-                             obj({"file":card_file.FILE},["file"]),False),
+    "read_requisites_file": ("Прочитать выбранный PDF или TXT до 1 МиБ. Для доверенности передайте "
+                             "purpose=m2 и сверьте предложенные поля с исходным текстом.",
+                             obj({"file":card_file.FILE, "purpose":{"enum":["m2"]}},["file"]),False),
     "list_sellers": ("Организации для выбора поставщика с ИНН, КПП и сохранёнными названиями.",
                      obj({}), False),
     "lookup_inn_fns": ("Поиск по ИНН в публичном реестре ФНС. Передаёт только ИНН на egrul.nalog.ru.",
                        obj({"inn": {"type": "string", "pattern": "^(?:[0-9]{10}|[0-9]{12})$"}}, ["inn"]), False),
     "ensure_contractor": ("Найти контрагента по реквизитам. Создать при отсутствии точного совпадения.",
-                          obj({**ORG, "card": CARD, "selected_contractor_id": ID}, ["card"]), True),
+                          obj({**ORG, **ALLOW_DADATA, "card": CARD, "selected_contractor_id": ID}, ["card"]), True),
     "issue_document": ("Создать счёт с PDF, акт, накладную или УПД. Поля document соответствуют типу из document_fields. "
                        "Передайте реквизиты в contractor_card или известный contractorId в document. "
                        "При отсутствии organizationId применяется настроенное правило выбора поставщика.",
-                       obj({**ORG, "kind": KIND, "request_id": ID, "contractor_card": CARD,
+                       obj({**ORG, **ALLOW_DADATA, "kind": KIND, "request_id": ID, "contractor_card": CARD,
                             "document": {"type": "object"}, "seller_name": SELLER, "project": TAG,
                             "selected_contractor_id": ID, "work_context":CONTEXT, "bank_ref":BANK_REF},
                            ["kind", "request_id", "document"]), True),
@@ -90,7 +112,7 @@ def make_tool(name, description, schema, write):
     destructive = name in {"delete_document_links", "update_document_links", "update_products"}
     return Tool(name=name, description=description, input_schema=schema,
                 annotations=ToolAnnotations(read_only_hint=not write and name != "invoice_pdf",
-                                            destructive_hint=destructive, open_world_hint=name not in ("document_fields","read_requisites_file","find_invoice_context")))
+                                            destructive_hint=destructive, open_world_hint=name not in ("document_fields","read_requisites_file","find_invoice_context","find_documents","setup_dadata")))
 
 
 TOOLS = {n: make_tool(n, op.description, op.schema, op.write) for n, op in OPS.items()}
@@ -106,11 +128,30 @@ def run_tool(name, args, client=None):
     if name == "document_fields":
         return expand(MODELS[KINDS[args["kind"]][1]])
     if name == "read_requisites_file":
-        return card_file.read_card(args["file"])
+        return card_file.read_card(**args)
     if name == "lookup_inn_fns":
         return lookup(args["inn"])
+    if name == "setup_dadata":
+        return setup_dadata()
+    if name in ("find_documents", "create_m2"):
+        inputs = dict(args)
+        if inputs.pop("offline", False):
+            client = None
+        elif client is None:
+            try:
+                client = Client()
+            except MissingToken:
+                client = None
+        if name == "find_documents":
+            return find_documents(client, **inputs)
+        return create_m2(client, **inputs)
     client = client or Client()
     org = args.get("organizationId")
+    if name == "read_cabinet":
+        org = org.lower()
+        return import_cabinet(client, org, read_cabinet(client, org))
+    if name == "resolve_party":
+        return resolve_party(client, **args)
     if name == "list_bank_accounts":
         result = client.call(name, **args)
         return {**result, "bankAccounts":decorated(client, org, result["bankAccounts"])}
@@ -132,7 +173,8 @@ def run_tool(name, args, client=None):
             result["choice"] = seller_menu(result["organizations"])
         return result
     if name == "ensure_contractor":
-        return contractor(client, org_info(client, org)["id"], args["card"], args.get("selected_contractor_id"))
+        return contractor(client, org_info(client, org)["id"], args["card"], args.get("selected_contractor_id"),
+                          allow_dadata=args.get("allow_dadata", True))
     if name == "issue_document":
         return issue(client, **args)
     if name == "document_from_bill":
@@ -151,9 +193,9 @@ def run_tool(name, args, client=None):
         return {"saved": True}
     if name == "track_invoice":
         bill = client.call("get_bills", organizationId=org, billId=args["bill_id"])
-        track(org, args["bill_id"], args.get("project"), owner=local_owner(client), document=bill,
-              work_context=args.get("work_context"), seller=profile(org)[0], verified=True)
-        return {"tracked": True}
+        pending = remember_document(client, org, "bill", args["bill_id"], bill, project=args.get("project"),
+                                    work_context=args.get("work_context"), seller=profile(org)[0], verified=True)
+        return {"tracked": "registry_refresh_pending" not in pending, **pending}
     if name == "invoice_report":
         org_info(client, org)
         return portfolio(client, org, **{k: v for k, v in args.items() if k != "organizationId"})
@@ -162,7 +204,7 @@ def run_tool(name, args, client=None):
         return client.call(name, **args)
     data = {k: v for k, v in args.items() if k != "request_id"}
     if name == "create_contractors":
-        return contractor(client, org, data["body"])
+        return contractor(client, org, data["body"], allow_dadata=False)
     if name in {k[0] for k in KINDS.values()}:
         org_info(client, org)
         request_seller(name, args["request_id"], org)
@@ -170,13 +212,16 @@ def run_tool(name, args, client=None):
                    lambda: client.call(name, **data))
     if name == "create_document_links":
         return {**receipt, **client.call("get_document_links", organizationId=org, linkId=receipt["id"])}
+    for kind, (operation, _) in KINDS.items():
+        if name == operation:
+            receipt.update(remember_document(client, org, kind, receipt["id"], data["body"], initial=True))
+            break
     if name == "create_bills":
-        track(org, receipt["id"], owner=local_owner(client), document=data["body"], seller=profile(org)[0], initial=True)
         try:
             saved = client.call("get_bills", organizationId=org, billId=receipt["id"])
         except ElbaError:
             return {**receipt, "registry_refresh_pending":True}
-        track(org, receipt["id"], owner=local_owner(client), document=saved, verified=True)
+        receipt.update(remember_document(client, org, "bill", receipt["id"], saved, verified=True))
     return receipt
 
 
@@ -207,7 +252,7 @@ async def choose_supplier(ctx, params, args, error):
     choices = [{"const":s["id"], "title":" · ".join(str(s[k]) for k in ("name","inn","kpp") if s.get(k)) or s["id"]}
                for s in options]
     schema = {"type":"object", "properties":{"organizationId":{"type":"string","oneOf":choices}}, "required":["organizationId"]}
-    question = types.ElicitRequestFormParams(message="От какой организации оформить документ?", requested_schema=schema)
+    question = types.ElicitRequestFormParams(message="Какая организация выдаёт доверенность?" if params.name == "create_m2" else "От какой организации оформить документ?", requested_schema=schema)
     if ctx.protocol_version in MODERN_PROTOCOL_VERSIONS:
         state = digest([params.name,args,choices])
         if not params.input_responses:
@@ -246,7 +291,7 @@ async def call_tool(ctx, params):
             return CallToolResult(is_error=True, content=[TextContent(type="text", text="Проверьте параметры и состояние каталога.")])
     args = params.arguments or {}
     try:
-        if params.input_responses and params.name in ("issue_document","ensure_contractor"):
+        if params.input_responses and params.name in ("issue_document","ensure_contractor","create_m2"):
             return await choose_supplier(ctx, params, args, ChooseSeller("Повторите выбор поставщика."))
         try:
             data = await asyncio.to_thread(run_tool, params.name, args)
@@ -270,12 +315,13 @@ async def main():
     from ledger import state_dir
     catalog.record_launch((state_dir() / "receipts.sqlite3").exists() or bool(os.getenv("ELBA_API_TOKEN")))
     catalog.background()
-    server = Server("elba-documents", version="0.6.0",
+    server = Server("elba-documents", version="0.7.0",
                     instructions="Для подключения или проверки настройки вызовите setup_elba. "
                     "В Telegram показывайте выбор через нативный вопрос текущего шлюза. При choice_required "
                     "передайте ask_user или clarify первой страницы одноимённому инструменту OpenClaw или Hermes. "
                     "Соотнесите ответ с answers текущей страницы. Отмена или тайм-аут останавливают запись. "
-                    "Для контрагента повторите исходное поручение с его организацией, карточкой и selected_contractor_id.",
+                    "При выборе контрагента повторите поручение с его организацией и selected_contractor_id. "
+                    "Используйте retry_card при наличии, иначе исходную карточку.",
                     on_list_tools=list_tools, on_call_tool=call_tool,
                     on_list_resources=mcp_skills.resources, on_read_resource=mcp_skills.read)
     mcp_skills.register(server)

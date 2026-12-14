@@ -1,13 +1,13 @@
-import re
 import json
+import sqlite3
 from contextlib import closing
 from decimal import Decimal
 
 from api import ElbaError, HttpError, MODELS, expand, validate
 from invoice import amounts, attachment, font, money, render
-from ledger import connect, digest, local_owner, once, request_seller, seller_policy, track, tracked
+from ledger import connect, digest, local_owner, once, previous_buyer, request_seller, seller_policy, track, tracked
 from payment import bank_fields, payment_text
-from choices import menu, party_options, short
+from parties import ChooseContractor, find_elba, normal, resolve_party
 from bank_accounts import active_accounts, select_account
 
 KINDS = {"bill": ("create_bills", "CreateBillRequest"), "act": ("create_acts", "CreateActRequest"),
@@ -19,70 +19,28 @@ class ChooseSeller(ElbaError):
     pass
 
 
-class ChooseContractor(ElbaError):
-    def __init__(self, org, card, rows):
-        super().__init__("Уточните, какую карточку контрагента использовать.")
-        supplied = " · ".join(short(card[k], 80) for k in ("name", "inn", "kpp") if card.get(k))
-        question = f"В поручении указано «{supplied}». Какую карточку использовать?"
-        self.choice = dict(menu("contractor", question, party_options(rows)), organizationId=org)
+def contractor(client, org, card, selected=None, *, allow_dadata=True):
+    resolved = resolve_party(client, org, card, selected, allow_dadata=allow_dadata)
+    return save_party(client, org, resolved)
 
 
-def normal(value):
-    return " ".join((value or "").casefold().replace("«", '"').replace("»", '"').split())
-
-
-def contractor(client, org, card, selected=None):
+def save_party(client, org, resolved):
+    card = resolved["card"]
+    if resolved.get("id"):
+        return {"id": resolved["id"], "source": "found", "card": card}
     validate(expand(MODELS["CreateContractorRequest"]), card)
-    if not card["name"].strip():
-        raise ElbaError("Нужно название контрагента.")
-    inn, kpp = card.get("inn"), card.get("kpp")
-    if inn and not re.fullmatch(r"[0-9]{10}|[0-9]{12}", inn):
-        raise ElbaError("В ИНН должно быть 10 или 12 цифр.")
-    if kpp and not re.fullmatch(r"[0-9]{4}[0-9A-Z]{2}[0-9]{3}", kpp):
-        raise ElbaError("Проверьте КПП.")
-    name = normal(card["name"])
-    identity = {"inn": inn} if inn else {"name": card["name"]}
-    def matches():
-        found = {}
-        incomplete = {}
-        for row in client.search(org, identity):
-            if inn:
-                if row.get("inn") != inn:
-                    continue
-                if kpp and not row.get("kpp"):
-                    incomplete[row["id"]] = row
-                    continue
-                if kpp and kpp != row["kpp"]:
-                    continue
-            elif name not in (normal(row["name"]), normal(row.get("shortName"))):
-                continue
-            found[row["id"]] = row
-        candidates = found or incomplete
-        if selected and selected in candidates:
-            return selected
-        if candidates:
-            row = next(iter(candidates.values()))
-            names = {normal(row.get(key)) for key in ("name", "shortName")}
-            if selected or len(candidates) > 1 or not found or name not in names:
-                raise ChooseContractor(org, card, candidates.values())
-            return row["id"]
-        if selected:
-            raise ElbaError("Выбранная карточка больше не соответствует реквизитам. Обновите поиск.")
-        return None
-    existing = matches()
-    if existing:
-        return {"id": existing, "source": "found"}
-    key = digest([inn or name, kpp if inn else None])
+    inn = card.get("inn")
+    key = digest([inn or normal(card["name"]), card.get("kpp") if inn else None])
     try:
         result = once(org, "contractor", key, card, lambda: client.call("create_contractors", organizationId=org, body=card))
     except HttpError as error:
         if error.status != 409:
             raise
-        existing = matches()
+        existing = find_elba(client, org, card)
         if not existing:
             raise
-        return {"id": existing, "source": "found"}
-    return {"id": result["id"], "source": "creation_receipt"}
+        return {"id": existing["id"], "source": "found", "card": existing["card"]}
+    return {"id": result["id"], "source": "creation_receipt", "card": card}
 
 
 def org_info(client, org=None):
@@ -162,6 +120,29 @@ def pdf_inputs(client, org, seller_name, bank_id, *, historical=False, reference
     return seller, bank, fields
 
 
+def remember_document(client, org, kind, document_id, body, *, card=None, project=None, seller=None,
+                      work_context=None, initial=False, verified=False):
+    """Store a sparse receipt even when the follow-up contractor read is unavailable."""
+    party = card or {}
+    contractor_id = body.get("contractorId")
+    if contractor_id and not party:
+        try:
+            party = client.call("get_contractors", organizationId=org, contractorId=contractor_id)
+        except ElbaError:
+            party = {}
+    if (not isinstance(party, dict) or not isinstance(party.get("name"), str)
+            or (party.get("inn") is not None and not isinstance(party["inn"], str))
+            or party.get("id", contractor_id) != contractor_id):
+        party = {}
+    try:
+        track(org, document_id, project, owner=local_owner(client), document=body, seller=seller,
+              buyer=party.get("name"), inn=party.get("inn"), kind=kind, work_context=work_context,
+              initial=initial, verified=verified)
+    except (sqlite3.Error, OSError):
+        return {"registry_refresh_pending": True}
+    return {"party_refresh_pending": True} if contractor_id and not party else {}
+
+
 def bill_pdf(client, org, bill_id, seller_name=None):
     bill = client.call("get_bills", organizationId=org["id"], billId=bill_id)
     track(org["id"], bill_id, owner=local_owner(client), document=bill,
@@ -172,13 +153,13 @@ def bill_pdf(client, org, bill_id, seller_name=None):
     if not bill.get("contractorId") or not bill.get("warehouseItems"):
         raise ElbaError("У сохранённого счёта отсутствует покупатель или позиции.")
     buyer = client.call("get_contractors", organizationId=org["id"], contractorId=bill["contractorId"])
-    track(org["id"], bill_id, owner=local_owner(client), buyer=buyer.get("name"))
+    track(org["id"], bill_id, owner=local_owner(client), document=bill, buyer=buyer.get("name"), inn=buyer.get("inn"))
     file = attachment(render(bill, seller, org, bank, buyer, fields), bill_id)
     return dict(file, organizationId=org["id"], number=bill["number"], date=bill["date"])
 
 
 def issue(client, *, kind, document, request_id, organizationId=None, contractor_card=None, seller_name=None, project=None,
-          selected_contractor_id=None, work_context=None, bank_ref=None):
+          selected_contractor_id=None, work_context=None, bank_ref=None, allow_dadata=True):
     op, model = KINDS[kind]
     org = issuing_org(client, organizationId, op, request_id)
     body = dict(document)
@@ -205,15 +186,37 @@ def issue(client, *, kind, document, request_id, organizationId=None, contractor
         body["bankAccountId"] = bank["id"]
     elif bank_ref is not None or body.get("bankAccountId"):
         body["bankAccountId"] = bank_info(client, org["id"], body.get("bankAccountId"), reference=bank_ref)["id"]
+    party = None
     if contractor_card:
-        body["contractorId"] = contractor(client, org["id"], contractor_card, selected_contractor_id)["id"]
+        intent = [body, contractor_card, selected_contractor_id]
+        buyer_id, legacy = previous_buyer(org["id"], op, request_id, intent)
+        if buyer_id and selected_contractor_id:
+            # A previously chosen branch must still exist, even on a repeated button press.
+            if not find_elba(client, org["id"], contractor_card, buyer_id):
+                raise ElbaError("Выбранная карточка больше недоступна. Обновите поиск.")
+        if not buyer_id:
+            resolved = resolve_party(client, org["id"], contractor_card, selected_contractor_id,
+                                     allow_dadata=allow_dadata and not legacy)
+            if legacy:
+                buyer_id = resolved.get("id")
+                if not buyer_id:
+                    raise ElbaError("Документ уже запрашивался. Сверьте его контрагента в Эльбе.")
+            else:
+                validate(expand(MODELS["CreateContractorRequest"]), resolved["card"])
+                link = once(org["id"], op + ":buyer", request_id, intent,
+                            lambda: save_party(client, org["id"], resolved))
+                buyer_id = link["id"]
+            party = resolved["card"]
+        body["contractorId"] = buyer_id
     result = once(org["id"], op, request_id, body, lambda: client.call(op, organizationId=org["id"], body=body))
     if kind != "bill":
-        return {"document_id": result["id"], "kind": kind}
+        pending = remember_document(client, org["id"], kind, result["id"], body, card=party, project=project,
+                                    seller=seller_name, work_context=work_context, initial=True)
+        return {"document_id": result["id"], "kind": kind, "organizationId": org["id"], **pending}
     bill_id = result["id"]
     try:
         track(org["id"], bill_id, project, owner=local_owner(client), document=body, seller=seller_name,
-              work_context=work_context, initial=True)
+              work_context=work_context, initial=True, buyer=(party or {}).get("name"), inn=(party or {}).get("inn"))
         return bill_pdf(client, org, bill_id, seller_name)
     except Exception:
         return {"bill_id": bill_id, "organizationId":org["id"], "pdf_pending": True,
@@ -283,9 +286,9 @@ def portfolio(client, org, project=None, date_from=None, date_to=None, status=No
                 raise ElbaError("Лента оплат вернула повторную страницу.")
             offset = next_offset
     supplier_name = profile(org)[0]
-    for bill_id, tag in tracked(org, project):
+    for bill_id, tag in tracked(org, project, owner=local_owner(client)):
         bill = client.call("get_bills", organizationId=org, billId=bill_id)
-        track(org, bill_id, owner=local_owner(client), document=bill, seller=supplier_name, verified=True)
+        track(org, bill_id, tag, owner=local_owner(client), document=bill, seller=supplier_name, verified=True)
         if ((date_from and bill["date"] < date_from) or (date_to and bill["date"] > date_to)
                 or (status and bill["status"] != status) or (number and bill["number"] != number)
                 or (contractor_id and bill.get("contractorId") != contractor_id)):

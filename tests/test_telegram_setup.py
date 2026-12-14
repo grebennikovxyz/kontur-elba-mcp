@@ -17,7 +17,7 @@ class TelegramChoices(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA": tmp.name}))
+        self.enterContext(patch.dict(os.environ, {"DADATA_API_KEY":"", "LOCALAPPDATA": tmp.name}))
         self.api = ExampleElba()
 
     def setup_step(self, **args):
