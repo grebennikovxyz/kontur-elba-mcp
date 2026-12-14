@@ -18,7 +18,7 @@ class BankSelection(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA":temp.name}))
+        self.enterContext(patch.dict(os.environ, {"DADATA_API_KEY":"", "LOCALAPPDATA":temp.name}))
         self.client = ExampleElba()
         first = self.client.call("list_bank_accounts")["bankAccounts"][0]
         self.second, self.closed = str(uuid4()), str(uuid4())

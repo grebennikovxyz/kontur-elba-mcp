@@ -3,15 +3,15 @@
     "category": "Productivity",
     "developerName": "Anton Grebennikov",
     "displayName": "Документы для Эльбы",
-    "shortDescription": "Контрагенты, счета и PDF",
-    "longDescription": "Неофициальный локальный плагин для счетов, контрагентов и документов Контур.Эльбы.",
+    "shortDescription": "Счета, контрагенты и М-2",
+    "longDescription": "Неофициальный локальный плагин для документов Контур.Эльбы, контрагентов и доверенностей М-2.",
     "capabilities": [],
-    "defaultPrompt": ["Настроить Эльбу", "Выставить счёт"]
+    "defaultPrompt": ["Настроить Эльбу", "Выставить счёт", "Оформить М-2 по счёту"]
   },
   "requires_local_executor": true,
   "name": "elba-documents",
-  "version": "0.6.0",
-  "description": "Неофициальный локальный плагин для счетов, контрагентов и документов Контур.Эльбы.",
+  "version": "0.7.0",
+  "description": "Неофициальный локальный плагин для документов Контур.Эльбы, контрагентов и доверенностей М-2.",
   "author": {
     "name": "Anton Grebennikov",
     "email": "chatgpt@grebennikov.xyz"

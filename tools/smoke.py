@@ -21,7 +21,8 @@ async def check(live):
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
         await session.initialize()
         listing = await session.list_tools()
-        required = {"issue_document", "invoice_pdf", "ensure_contractor", "document_fields"}
+        required = {"issue_document", "invoice_pdf", "ensure_contractor", "document_fields",
+                    "create_m2", "find_documents", "setup_dadata", "resolve_party", "read_cabinet"}
         assert required <= {t.name for t in listing.tools}
         print(f"stdio initialized; {len(listing.tools)} tools")
         local = await session.call_tool("document_fields", {"kind":"bill"})

@@ -1,6 +1,7 @@
 """Distribution checks and opt-in first-launch reporting for a standalone MCP package."""
 from contextlib import closing
 from datetime import UTC, datetime
+from http.client import HTTPException, HTTPSConnection
 from importlib.metadata import PackageNotFoundError, distribution, version
 import json
 import os
@@ -62,7 +63,7 @@ class Catalog:
 
     def sources(self):
         repo = "grebennikovxyz/" + self.repo
-        yield "github", f"https://api.github.com/repos/{repo}/releases/latest", f"https://github.com/{repo}/releases"
+        yield "github", None, f"https://github.com/{repo}/releases"
         yield "github-marketplace", f"https://raw.githubusercontent.com/{repo}/main/{self.manifest}", f"https://github.com/{repo}"
         if self.repo in ("kontur-extern-uchet-mcp", "kontur-elba-mcp", "ya-webmaster-metrica-plugin", "ma-ru-plugin"):
             yield "plugin-creator", "https://plugins.grebennikov.xyz/creator-releases.json", self.guide
@@ -73,12 +74,23 @@ class Catalog:
                 page_slug = slug.rsplit("/", 1)[-1]
                 yield "clawhub-" + page, f"https://clawhub.ai/api/v1/{kind}/{name}", f"https://clawhub.ai/grebennikovxyz/{page}/{page_slug}"
 
-    def latest(self, channel, data):
-        if channel == "github":
-            if data.get("draft") or data.get("prerelease"):
+    def github_release(self):
+        """Read the public latest-release redirect without following it or downloading a body."""
+        path = f"/grebennikovxyz/{self.repo}/releases"
+        with closing(HTTPSConnection("github.com", timeout=4)) as connection:
+            connection.request("HEAD", path + "/latest", headers={"User-Agent": "GrebennikovPlugins-Update"})
+            response = connection.getresponse()
+            location = response.getheader("Location", "")
+            prefix = "https://github.com" + path + "/tag/"
+            if response.status != 302 or not location.startswith(prefix):
                 raise ValueError()
-            result = data["tag_name"].removeprefix("v")
-        elif channel == "github-marketplace":
+            release = location[len(prefix):].removeprefix("v")
+            if not stable(release):
+                raise ValueError()
+            return release
+
+    def latest(self, channel, data):
+        if channel == "github-marketplace":
             result = data["version"]
         elif channel == "plugin-creator":
             result = data["releases"][self.repo]
@@ -118,8 +130,8 @@ class Catalog:
         for channel, endpoint, _ in self.sources():
             try:
                 verified = now
-                if channel == "github" and observed_github:
-                    latest = observed_github
+                if channel == "github":
+                    latest = observed_github or self.github_release()
                 else:
                     with urlopen(Request(endpoint, headers={"User-Agent": "GrebennikovPlugins-Update"}), timeout=4) as response:
                         data = json.loads(response.read(1024 * 1024))
@@ -128,7 +140,7 @@ class Catalog:
                         verified = int(datetime.strptime(data["checked_on"],"%Y-%m-%d").replace(tzinfo=UTC).timestamp())
                 with closing(self.database()) as db, db:
                     db.execute("INSERT OR REPLACE INTO releases VALUES (?,?,?,0)", (channel, latest, verified))
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
                 with closing(self.database()) as db, db:
                     db.execute("INSERT INTO releases VALUES (?,NULL,NULL,1) ON CONFLICT(channel) DO UPDATE SET failed=1", (channel,))
 
@@ -251,7 +263,9 @@ class Catalog:
         from jsonschema import validate
         tool = next(tool for tool in self.lowlevel_tools() if tool.name == name)
         validate(args, tool.input_schema)
-        return getattr(self, name)(**args)
+        handlers = {"check_plugin_updates": self.check_plugin_updates,
+                    "confirm_installation": self.confirm_installation}
+        return handlers[name](**args)
 
 
 catalog = Catalog('kontur-elba-mcp', 'elba-documents', 'elba/plugin.json', '', '')
